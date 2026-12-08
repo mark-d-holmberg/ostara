@@ -51,12 +51,12 @@ defmodule Ostara.Properties do
     values =
       cond do
         is_map(params) and Map.has_key?(params, :mappings) ->
+          # A keyword list keeps the order the values were declared in; a map
+          # has no order of its own, so sort it to keep the output stable.
           if Keyword.keyword?(params.mappings) do
-            params.mappings
-            |> Map.new()
-            |> Map.keys()
+            Keyword.keys(params.mappings)
           else
-            Map.keys(params.mappings)
+            params.mappings |> Map.keys() |> Enum.sort()
           end
 
         is_map(params) and Map.has_key?(params, :values) and is_list(params.values) ->
