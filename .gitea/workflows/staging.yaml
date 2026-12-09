@@ -1,0 +1,114 @@
+# Test, then deploy to the staging VM, on every push to any branch.
+#
+# This file is the same in veilgen, starborn_live and ostara. Whichever repo is
+# pushed, the three are checked out side by side: the pushed repo on the pushed
+# branch, and each other repo on the same branch name if it has one, else on its
+# base (master, master, and feature/ecto_embedded_schema; never ostara's main).
+# The rule is bin/test-checkout, which shares bin/test-lib.sh with
+# bin/test-deploy on the VM, so tests and the deploy see the same three branches.
+#
+# Secrets, on the Starborn-Veil organization:
+#   SBV_READ_TOKEN        read-only repository token (clones the three repos)
+#   SBV_TEST_DEPLOY_KEY   private ssh key; the VM allows it to run one command
+#   SBV_TEST_KNOWN_HOSTS  the VM's host key line
+# The VM side is bin/test-deploy-ssh, installed as /usr/local/sbin/starborn-test-deploy.
+#
+# Gitea 1.22 may not support `concurrency`, so overlapping pushes are queued by
+# the VM instead (flock in that script).
+
+name: staging
+
+on:
+  push:
+    branches: ["**"]
+
+env:
+  SBV_GIT_BASE: https://git.brakeboxsafety.com/Starborn-Veil
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The job image has no Elixir, so the job runs inside one that does.
+    container:
+      image: elixir:1.18.4-otp-27
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # Throwaway database for this job only.
+          POSTGRES_USER: starborn_app
+          POSTGRES_PASSWORD: ci-throwaway-password
+    env:
+      MIX_ENV: test
+      DB_HOST: postgres
+      DB_APP_PASSWORD: ci-throwaway-password
+      # Tests use their own fake AI keys (config/test.exs); never set real ones.
+      SKIP_DOCKER_CHECK: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the three repos
+        env:
+          BRANCH: ${{ github.ref_name }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.extraHeader
+          GIT_CONFIG_VALUE_0: "Authorization: token ${{ secrets.SBV_READ_TOKEN }}"
+        run: |
+          set -euo pipefail
+          # starborn_live holds the checkout script, so it comes first, on the
+          # pushed branch when it has one; bin/test-checkout does the rest.
+          git clone --quiet "$SBV_GIT_BASE/starborn_live.git" starborn_live
+          cd starborn_live
+          if git rev-parse --verify --quiet "refs/remotes/origin/$BRANCH^{commit}" >/dev/null; then
+            git switch --quiet --detach "refs/remotes/origin/$BRANCH"
+          fi
+          bin/test-checkout "$BRANCH"
+
+      - name: Install Hex and rebar
+        run: mix local.hex --force && mix local.rebar --force
+
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 30); do
+            (exec 3<>/dev/tcp/postgres/5432) 2>/dev/null && exit 0
+            sleep 2
+          done
+          echo "Postgres did not come up" >&2; exit 1
+
+      - name: Test ostara
+        working-directory: ostara
+        run: mix deps.get && mix test
+
+      - name: Test veilgen
+        working-directory: veilgen
+        run: mix deps.get && mix test
+
+      - name: Test starborn_live
+        working-directory: starborn_live
+        run: mix deps.get && mix test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Deploy the branch to the staging VM
+        env:
+          BRANCH: ${{ github.ref_name }}
+          DEPLOY_KEY: ${{ secrets.SBV_TEST_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SBV_TEST_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          command -v ssh >/dev/null || { apt-get update -qq && apt-get install -y -qq openssh-client; }
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          install -m 600 /dev/null "$dir/key"
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          # The branch name is the whole command. The VM refuses anything else.
+          ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ServerAliveInterval=30 \
+            -- kheori@192.168.1.209 "$BRANCH"
