@@ -101,6 +101,24 @@ jobs:
       - name: Install Hex and rebar
         run: mix local.hex --force && mix local.rebar --force
 
+      # actions/cache is a node action and the elixir image has no node.
+      - name: Install node (for actions/cache)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs
+
+      # Compiled dependencies, reused until a mix.lock changes. Keyed per pushed repo,
+      # since each push fills in a different set of checkouts. Saved only on a miss.
+      - name: Cache deps and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ostara/deps
+            ostara/_build
+            veilgen/deps
+            veilgen/_build
+            starborn_live/deps
+            starborn_live/_build
+          key: mix-test-v1-${{ github.repository }}-${{ hashFiles('ostara/mix.lock', 'veilgen/mix.lock', 'starborn_live/mix.lock') }}
+
       - name: Wait for Postgres
         run: |
           for i in $(seq 1 30); do
@@ -163,6 +181,20 @@ jobs:
 
       - name: Install Hex and rebar
         run: mix local.hex --force && mix local.rebar --force
+
+      # actions/cache is a node action and the elixir image has no node.
+      - name: Install node (for actions/cache)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs
+
+      # The prod build of starborn_live and its dependencies, without the release itself.
+      - name: Cache deps and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            starborn_live/deps
+            starborn_live/_build
+            !starborn_live/_build/prod/rel
+          key: mix-prod-v1-${{ hashFiles('ostara/mix.lock', 'veilgen/mix.lock', 'starborn_live/mix.lock') }}
 
       - name: Wait for Postgres
         run: |
