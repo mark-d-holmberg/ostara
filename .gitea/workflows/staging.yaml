@@ -132,16 +132,16 @@ jobs:
       - name: Test ostara
         if: ${{ endsWith(github.repository, '/ostara') }}
         working-directory: ostara
-        run: mix deps.get && mix test --slowest 10
+        run: mix deps.get && mix test
 
       - name: Test veilgen
         if: ${{ !endsWith(github.repository, '/starborn_live') }}
         working-directory: veilgen
-        run: mix deps.get && mix test --slowest 10
+        run: mix deps.get && mix test
 
       - name: Test starborn_live
         working-directory: starborn_live
-        run: mix deps.get && mix test --slowest 10
+        run: mix deps.get && mix test
 
   # Builds and boots the production release (MIX_ENV=prod: assets.deploy, mix
   # release, the production half of runtime.exs). The VM runs dev, so nothing
