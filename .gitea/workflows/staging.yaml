@@ -13,6 +13,9 @@
 #   SBV_TEST_KNOWN_HOSTS  the VM's host key line
 # The VM side is bin/test-deploy-ssh, installed as /usr/local/sbin/starborn-test-deploy.
 #
+# Tests: ostara's push runs all three suites, veilgen's runs veilgen and starborn_live,
+# starborn_live's runs its own. The deploy exits early when the VM already runs these
+# exact commits (bin/test-deploy), so pushing one branch to all three repos deploys once.
 # The `release` job builds the production release and does not gate the deploy.
 #
 # Gitea 1.22 may not support `concurrency`, so overlapping pushes are queued by
@@ -79,11 +82,15 @@ jobs:
           done
           echo "Postgres did not come up" >&2; exit 1
 
+      # A push tests its own repo and the repos that depend on it (ostara <-
+      # veilgen <- starborn_live), not the ones below it, which it did not change.
       - name: Test ostara
+        if: ${{ endsWith(github.repository, '/ostara') }}
         working-directory: ostara
         run: mix deps.get && mix test
 
       - name: Test veilgen
+        if: ${{ !endsWith(github.repository, '/starborn_live') }}
         working-directory: veilgen
         run: mix deps.get && mix test
 
