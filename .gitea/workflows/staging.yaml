@@ -13,6 +13,8 @@
 #   SBV_TEST_KNOWN_HOSTS  the VM's host key line
 # The VM side is bin/test-deploy-ssh, installed as /usr/local/sbin/starborn-test-deploy.
 #
+# The `release` job builds the production release and does not gate the deploy.
+#
 # Gitea 1.22 may not support `concurrency`, so overlapping pushes are queued by
 # the VM instead (flock in that script).
 
@@ -88,6 +90,57 @@ jobs:
       - name: Test starborn_live
         working-directory: starborn_live
         run: mix deps.get && mix test
+
+  # Builds and boots the production release (MIX_ENV=prod: assets.deploy, mix
+  # release, the production half of runtime.exs). The VM runs dev, so nothing
+  # else would notice a prod-only break. It does not gate the deploy.
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: elixir:1.18.4-otp-27
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: starborn_app
+          POSTGRES_PASSWORD: ci-throwaway-password
+    env:
+      CHECK_DB_USER: starborn_app
+      CHECK_DB_PASSWORD: ci-throwaway-password
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the three repos
+        env:
+          BRANCH: ${{ github.ref_name }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.extraHeader
+          GIT_CONFIG_VALUE_0: "Authorization: token ${{ secrets.SBV_READ_TOKEN }}"
+        run: |
+          set -euo pipefail
+          git clone --quiet "$SBV_GIT_BASE/starborn_live.git" starborn_live
+          cd starborn_live
+          if git rev-parse --verify --quiet "refs/remotes/origin/$BRANCH^{commit}" >/dev/null; then
+            git switch --quiet --detach "refs/remotes/origin/$BRANCH"
+          fi
+          bin/test-checkout "$BRANCH"
+
+      - name: Install Hex and rebar
+        run: mix local.hex --force && mix local.rebar --force
+
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 30); do
+            (exec 3<>/dev/tcp/postgres/5432) 2>/dev/null && exit 0
+            sleep 2
+          done
+          echo "Postgres did not come up" >&2; exit 1
+
+      - name: Build and boot the production release
+        working-directory: starborn_live
+        run: bin/ci-release-check
 
   deploy:
     needs: test
