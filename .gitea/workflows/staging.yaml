@@ -23,9 +23,36 @@
 
 name: staging
 
+# A push that changes only the files below starts no run at all: documentation,
+# the notes written for Claude (CLAUDE.md, AGENTS.md, .claude/), generated reports
+# and recorded session logs. Nothing builds or tests them. Patterns that match no
+# file in a repo are harmless, so the list is shared by all three. Never ignore a
+# whole "**.md": test fixtures are markdown too.
 on:
   push:
     branches: ["**"]
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CODE_OF_CONDUCT.md"
+      - "LICENSE"
+      - "CLAUDE.md"
+      - "AGENTS.md"
+      - "STARBORN_VEIL_REFERENCE.md"
+      - "SLATED_GAME_DESIGN.md"
+      - "REFERENCE_AUDIT.md"
+      - "veilgen-rule-gap.md"
+      - "veilgen-reference-audit.md"
+      - ".claude/**"
+      - ".kiro/**"
+      - "claude_docs/**"
+      - "architecture/**"
+      - "assets/guides/**"
+      - "rendered_output/**"
+      - "priv/architecture_map.md"
+      - "priv/session_logs/**"
+      - "priv/session_state/**"
+      - "priv/static/images/terrain/README.md"
 
 env:
   SBV_GIT_BASE: https://git.brakeboxsafety.com/Starborn-Veil
